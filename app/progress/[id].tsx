@@ -94,13 +94,21 @@ export default function WorkoutReportScreen() {
     let rpeCount = 0;
 
     data.exercises.forEach((ex: WorkoutDetailExercise) => {
+      // SET-TECH: «Подходы» считаются по логическим подходам. Строка лога =
+      // ступень, поэтому ступени одного приёма дают один подход в метрике —
+      // иначе приём из трёх ступений выглядел бы как три подхода (спека §11).
+      const countedApproaches = new Set<number>();
       ex.logs.forEach((log: WorkoutDetailLog) => {
         if (log.is_warmup) return; // разминочные — не в аналитике
         const w = log.weight_kg ?? 0;
         const r = effectiveReps(log);
         if (w > 0 && r > 0) {
           totalVolume += w * r;
-          totalSets += 1;
+          const key = log.set_group ?? log.set_number;
+          if (!countedApproaches.has(key)) {
+            countedApproaches.add(key);
+            totalSets += 1;
+          }
         }
         if (log.rpe != null) {
           totalRpe += log.rpe;

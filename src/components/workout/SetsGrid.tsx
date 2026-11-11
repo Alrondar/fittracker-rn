@@ -13,7 +13,7 @@
 // высоте, на их место разворачивается RpeEditor (двойной тап: выбор →
 // подтверждение). Высота анимируется Reanimated; таблица не перемонтируется.
 import { useState, useRef, useMemo, memo, useCallback, useEffect } from 'react';
-import { View, Text, TextInput } from 'react-native';
+import { View, Text } from 'react-native';
 import { PressableScale } from '../ui/PressableScale';
 import { TrendingUp, X, Lightbulb, Gauge, Trophy, Flame } from 'lucide-react-native';
 import Animated, {
@@ -28,17 +28,24 @@ import Animated, {
 import * as Haptics from 'expo-haptics';
 import { SPACING, BORDER_RADIUS, withAlpha } from '../../constants/theme';
 import { FONT_FAMILIES } from '../../constants/fonts';
-import {
-  sanitizeNumericInput,
-  clampNumericValue,
-  MAX_WEIGHT_KG,
-  MAX_REPS,
-} from '../../utils/numericInput';
+import { clampNumericValue, MAX_WEIGHT_KG, MAX_REPS } from '../../utils/numericInput';
 import { typography } from '../../styles/typography';
 import { createCardStyles } from '../../styles/components/card';
+import { SetInput } from './SetInputCell';
+import {
+  ChainRepsCell,
+  ChainWeightsCell,
+  chainHasValues,
+  chainReps,
+  chainWeightsText,
+  isChainSlot,
+} from './ChainCell';
+import { StepsEditor } from './StepsEditor';
+import { canAddStep, fillSuggestedWeights, rolesForTechnique } from '../../engine/setChain';
 import {
   SetData,
   SetFeedbackPatch,
+  SetStep,
   ProgressionPolicy,
   ExercisePainState,
 } from '../../types/workout';
@@ -77,18 +84,19 @@ import type { RecentLog } from '../../hooks/workout/useWorkoutSession.types';
 import { countConsecutiveHolds } from '../../utils/plateauStreak';
 import { planRampUp } from '../../engine/warmupRamp';
 import { RecommendationCard } from './RecommendationCard';
-import { perfMark, perfPaint } from '../../utils/perf';
 
 // ENG-13: подписью «Р» помечается разминочный слот — он не входит в нумерацию
 // рабочих подходов, но остаётся в workout_logs под своим позиционным set_number.
 const WARMUP_LABEL = 'Р';
 
 // Чистая функция вне компонента — не зависит от props/state.
-// У односторонних упражнений в колонке два поля (L и R), и при трёх-четырёх
-// колонках в ряд значения в них перестают влезать целиком — такой ряд режем по
-// два подхода. Обычная раскладка не меняется.
-const getSetRowsConfig = (total: number, isUnilateral: boolean): number[] => {
-  if (isUnilateral) {
+// `twoPerRow`: у односторонних упражнений в колонке два поля (L и R), и при
+// трёх-четырёх колонках значения перестают влезать целиком — такой ряд режем по
+// два подхода. То же делаем для упражнения с приёмом (вердикт 03.11): ячейка
+// приёма несёт подписи и веса ступеней, в ряду помещаются только две.
+// Обычная раскладка не меняется.
+const getSetRowsConfig = (total: number, twoPerRow: boolean): number[] => {
+  if (twoPerRow) {
     const rows: number[] = [];
     for (let left = total; left > 0; left -= 2) rows.push(Math.min(2, left));
     return rows;
@@ -134,119 +142,6 @@ const PrPop = memo(function PrPop({ label, colors }: { label: string; colors: an
 });
 
 // ============================================================================
-// SET INPUT (вес/повторы)
-// ============================================================================
-interface SetInputProps {
-  value: string;
-  placeholder: string;
-  keyboardType: 'decimal-pad' | 'number-pad';
-  // UX-16 F2: per-cell green — зелёный фон только когда в этой конкретной
-  // ячейке есть введённое значение (а не когда сет «завершён» целиком).
-  hasValue: boolean;
-  onChangeText: (v: string) => void;
-  colors: any;
-  cardStyles: ReturnType<typeof createCardStyles>;
-}
-
-const SetInput = memo(function SetInput({
-  value,
-  placeholder,
-  keyboardType,
-  hasValue,
-  onChangeText,
-  colors,
-  cardStyles,
-}: SetInputProps) {
-  const [local, setLocal] = useState(value);
-  const focusedRef = useRef(false);
-  const lastSentRef = useRef(value);
-  const localRef = useRef(local);
-  localRef.current = local;
-  const commitRef = useRef(onChangeText);
-  commitRef.current = onChangeText;
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Коммит только при расхождении с последним отправленным — идемпотентен,
-  // безопасен из blur, unmount и debounce-таймера.
-  const commitNow = useCallback(() => {
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
-    }
-    if (localRef.current !== lastSentRef.current) {
-      lastSentRef.current = localRef.current;
-      // PERF-8 baseline (dev-only): «коммит значения ячейки → кадр» — стоимость
-      // ре-рендера сетов. Замер не включает debounce 350мс и сетевой flush.
-      perfMark('set:commit');
-      commitRef.current(localRef.current);
-      perfPaint('set:commit', 'Сет: коммит → кадр');
-    }
-  }, []);
-
-  // Долгие нажатия без blur (переход между полями, свайп карточки, reflow
-  // строк при addSet): коммитим через 350 мс после последнего keystroke.
-  // Раньше коммит был ТОЛЬКО в onBlur — при залипании blur (детач нативного
-  // вью) набранный текст терялся, а focusedRef=true навечно глушил sync ниже.
-  const scheduleCommit = useCallback(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(commitNow, 350);
-  }, [commitNow]);
-
-  useEffect(() => {
-    if (focusedRef.current) return;
-    if (value !== lastSentRef.current) {
-      setLocal(value);
-      localRef.current = value;
-      lastSentRef.current = value;
-    }
-  }, [value]);
-
-  // Финальный шанс: размонтирование без blur (строки пересобираются при
-  // изменении числа подходов) — не даём набитому тексту пропасть.
-  useEffect(() => commitNow, [commitNow]);
-
-  // UX-16 F2: зелёный фон только когда значение введено в ЭТОЙ ячейке.
-  // Пустая ячейка — нейтральный surfaceSecondary (визуально «не введено»).
-  // Prefill из прошлой сессии (previousWeight) — не считается «введённым»;
-  // set.weight становится не-пустым только когда пользователь вводит значение
-  // в текущей сессии (flushPendingLogs). Именно это делает ячейку зелёной.
-  return (
-    <View
-      style={[
-        cardStyles.setInputContainer,
-        {
-          backgroundColor: hasValue ? colors.successLight : colors.surfaceSecondary,
-        },
-      ]}
-    >
-      <TextInput
-        style={[cardStyles.setInput, { color: colors.textPrimary }]}
-        placeholder={placeholder}
-        value={local}
-        onChangeText={(v) => {
-          // EDGE-12: «82,5» с RU-клавиатуры раньше молча записывалось как 82
-          // (parseFloat режет по запятой). Разделитель и мусор вычищаются на вводе.
-          const clean = sanitizeNumericInput(v, keyboardType);
-          setLocal(clean);
-          localRef.current = clean;
-          scheduleCommit();
-        }}
-        onFocus={() => {
-          focusedRef.current = true;
-        }}
-        onBlur={() => {
-          focusedRef.current = false;
-          commitNow();
-        }}
-        keyboardType={keyboardType}
-        placeholderTextColor={colors.textTertiary}
-        blurOnSubmit={false}
-      />
-    </View>
-  );
-});
-
-// ============================================================================
 // SET ROW (вынесен в memo для предотвращения ре-рендеров)
 // ============================================================================
 interface SetRowProps {
@@ -268,6 +163,9 @@ interface SetRowProps {
   colors: any;
   cardStyles: ReturnType<typeof createCardStyles>;
   onOpenFeedback: (setIndex: number) => void;
+  // SET-TECH К1: открыть таблицу ступеней приёма (слот с приёмом вместо ячеек
+  // рисует кнопку — она ведёт сюда же).
+  onOpenSteps: (setIndex: number) => void;
   // ENG-13: toggle warmup flag for a set
   onToggleWarmup: (setIndex: number) => void;
   // UX-7: predicate для показа чипа RPE (already-filled всегда показываются)
@@ -290,6 +188,7 @@ const SetRow = memo(
     colors,
     cardStyles,
     onOpenFeedback,
+    onOpenSteps,
     onToggleWarmup,
     shouldShowRpeChip,
     isUnilateral,
@@ -297,8 +196,12 @@ const SetRow = memo(
     return (
       <View key={rowIndex} style={cardStyles.setRow}>
         <View style={cardStyles.setNumbersRow}>
-          {rowSets.map((_, si) => {
+          {rowSets.map((set, si) => {
             const label = labels[startIndex + si];
+            // SET-TECH: по умолчанию приём НИГДЕ не предлагается — слот выглядит
+            // ровно как обычный. Кнопка вместо ячеек появляется только у того
+            // подхода, которому приём включили в настройках упражнения (шестерёнка
+            // на экране тренировки или редактор программы).
             return (
               <View key={si} style={cardStyles.setNumber}>
                 <Text
@@ -315,29 +218,52 @@ const SetRow = memo(
         </View>
 
         <View style={cardStyles.setInputsRow}>
-          {rowSets.map((set, si) => (
-            <SetInput
-              key={`w-${startIndex + si}-${unit}`}
-              value={toDisplay(set.weight)}
-              placeholder={weightPlaceholder(unit)}
-              keyboardType="decimal-pad"
-              hasValue={!!set.weight}
-              onChangeText={(v) =>
-                updateSet(
-                  exerciseIndex,
-                  startIndex + si,
-                  'weight',
-                  clampNumericValue(fromDisplay(v), MAX_WEIGHT_KG)
-                )
-              }
-              colors={colors}
-              cardStyles={cardStyles}
-            />
-          ))}
+          {rowSets.map((set, si) =>
+            isChainSlot(set) ? (
+              <ChainWeightsCell
+                key={`w-chain-${startIndex + si}`}
+                caption={set.techniqueLabel ?? 'ступени'}
+                text={chainWeightsText(set, toDisplay)}
+                filled={chainHasValues(set)}
+                label={`Открыть ступени: ${set.techniqueLabel ?? 'приём'}, подход ${startIndex + si + 1}`}
+                onPress={() => onOpenSteps(startIndex + si)}
+                colors={colors}
+                cardStyles={cardStyles}
+              />
+            ) : (
+              <SetInput
+                key={`w-${startIndex + si}-${unit}`}
+                value={toDisplay(set.weight)}
+                placeholder={weightPlaceholder(unit)}
+                keyboardType="decimal-pad"
+                hasValue={!!set.weight}
+                onChangeText={(v) =>
+                  updateSet(
+                    exerciseIndex,
+                    startIndex + si,
+                    'weight',
+                    clampNumericValue(fromDisplay(v), MAX_WEIGHT_KG)
+                  )
+                }
+                colors={colors}
+                cardStyles={cardStyles}
+              />
+            )
+          )}
         </View>
         <View style={cardStyles.setInputsRow}>
           {rowSets.map((set, si) =>
-            isUnilateral ? (
+            isChainSlot(set) ? (
+              <ChainRepsCell
+                key={`r-chain-${startIndex + si}`}
+                text={chainReps(set, isUnilateral)}
+                filled={chainHasValues(set)}
+                label={`Ступенчатые повторы, подход ${startIndex + si + 1}`}
+                onPress={() => onOpenSteps(startIndex + si)}
+                colors={colors}
+                cardStyles={cardStyles}
+              />
+            ) : isUnilateral ? (
               <View
                 key={`r-${startIndex + si}-${unit}`}
                 style={{ flexDirection: 'row', gap: 4, flex: 1 }}
@@ -456,6 +382,7 @@ const SetRow = memo(
       a.colors === b.colors &&
       a.cardStyles === b.cardStyles &&
       a.onOpenFeedback === b.onOpenFeedback &&
+      a.onOpenSteps === b.onOpenSteps &&
       a.onToggleWarmup === b.onToggleWarmup &&
       a.shouldShowRpeChip === b.shouldShowRpeChip &&
       a.isUnilateral === b.isUnilateral
@@ -507,6 +434,12 @@ interface SetsGridProps {
    * «прошлого раза».
    */
   addWarmupRamp?: (exerciseIndex: number, steps: { weightKg: number; reps: number }[]) => void;
+  /**
+   * SET-TECH: пересобрать ступени слота (правка ячейки, прибавление и уборка
+   * ступени). Приём включается и снимается настройками упражнения, не здесь.
+   */
+  setSlotSteps?: (exerciseIndex: number, setIndex: number, steps: SetStep[]) => void;
+  /** WARMUP-3d: показывать плашку разминочной лесенки. */
   showWarmupRamp?: boolean;
   /**
    * WARMUP-3d: плашка скрыта крестиком. Состояние держит экран, а не карточка:
@@ -560,6 +493,7 @@ export const SetsGrid = memo(function SetsGrid({
   updateSetFeedback,
   addSet,
   addWarmupRamp,
+  setSlotSteps,
   showWarmupRamp,
   rampHidden,
   onHideRamp,
@@ -658,9 +592,12 @@ export const SetsGrid = memo(function SetsGrid({
   );
 
   const [feedbackSetIndex, setFeedbackSetIndex] = useState<number | null>(null);
+  // SET-TECH (вердикт 03.11): приём в любом подходе — и весь список этого
+  // упражнения идёт по два подхода в ряду.
+  const hasTechnique = useMemo(() => sets.some((slot) => isChainSlot(slot)), [sets]);
   const setRowsConfig = useMemo(
-    () => getSetRowsConfig(sets.length, isUnilateral),
-    [sets.length, isUnilateral]
+    () => getSetRowsConfig(sets.length, isUnilateral || hasTechnique),
+    [sets.length, isUnilateral, hasTechnique]
   );
 
   // ============================================================================
@@ -685,9 +622,20 @@ export const SetsGrid = memo(function SetsGrid({
   // морфинг (закрытие отменялось на полпути).
   const [editorSetIndex, setEditorSetIndex] = useState(0);
   const editingActive = feedbackSetIndex !== null;
+  // Зеркало «редактор логически открыт» — нужно worklet-колбэку ниже. Смонтирован
+  // редактор только на время собственного раскрытия/закрытия, а не «пока анимация
+  // закрытия честно дошла до конца»: отменённая анимация оставляла контейнеру
+  // явную высоту и overflow hidden, и последние подходы уезжали за обрезку.
+  const editorOpenSV = useSharedValue(false);
+  useEffect(() => {
+    editorOpenSV.value = editingActive || !!painMorphOpen;
+  }, [editingActive, painMorphOpen, editorOpenSV]);
 
   useEffect(() => {
-    if (editorMounted && editorReady) {
+    // editorOpenSV обязана быть в условии: layout-замер редактора может придти
+    // уже во время анимации закрытия (подтверждение дорисовывает строку сброса),
+    // и без неё морф снова развернулся бы открытым при закрытом редакторе.
+    if (editorMounted && editorReady && editorOpenSV.value) {
       morph.value = withTiming(1, { duration: 220, easing: Easing.out(Easing.cubic) });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -695,12 +643,12 @@ export const SetsGrid = memo(function SetsGrid({
 
   const closeRpeEditor = useCallback(() => {
     setFeedbackSetIndex(null);
-    morph.value = withTiming(0, { duration: 200, easing: Easing.in(Easing.cubic) }, (finished) => {
+    morph.value = withTiming(0, { duration: 200, easing: Easing.in(Easing.cubic) }, () => {
       'worklet';
-      if (finished) runOnJS(setEditorMounted)(false);
+      runOnJS(setEditorMounted)(editorOpenSV.value);
     });
-    // morph/setEditorMounted — стабильные ref (Reanimated/useState), .value
-    // намеренно не депенденси (паттерн SheetShell).
+    // morph/setEditorMounted/editorOpenSV — стабильные ref (Reanimated/useState),
+    // .value намеренно не депенденси (паттерн SheetShell).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -722,17 +670,21 @@ export const SetsGrid = memo(function SetsGrid({
     []
   );
 
-  const morphStyle = useAnimatedStyle(() => ({
+  const morphStyle = useAnimatedStyle(() => {
     // tableHSV — высота табличного блока БЕЗ паддингов setsContent (padding
     // md сверху/снизу добавляем); editorHSV — высота самого редактора (его
     // wrapper несёт собственный padding md, absolute-координаты в RN не
     // учитывают padding родителя).
-    height: interpolate(
-      morph.value,
-      [0, 1],
-      [tableHSV.value + SPACING.md * 2, editorHSV.value || tableHSV.value + SPACING.md * 2]
-    ),
-  }));
+    // Ниже высоты таблички контейнер не опускается никогда: шкала RPE короче
+    // списка подходов, и укороченная ячейка (1) пересчитывает прокрутку списка —
+    // карточка уезжает ровно в момент тапа, (2) вместе с overflow hidden режет
+    // нижние подходы. Редактор выше таблички (ступени, боль) — разворот вниз,
+    // он ничего не прячет.
+    const tableBox = tableHSV.value + SPACING.md * 2;
+    return {
+      height: interpolate(morph.value, [0, 1], [tableBox, Math.max(editorHSV.value, tableBox)]),
+    };
+  });
 
   const tableFadeStyle = useAnimatedStyle(() => ({
     opacity: 1 - morph.value,
@@ -750,12 +702,21 @@ export const SetsGrid = memo(function SetsGrid({
       const originX = ((editingIdxSV.value + 0.5) / totalSetsSV.value - 0.5) * widthHSV.value;
       tx = originX * (1 - s);
     }
-    return { opacity: morph.value, transform: [{ translateX: tx }, { scale: s }] };
+    // morphStyle держит контейнер на высоте таблички, поэтому редактор, который
+    // короче списка подходов, висял бы у самого верха, а под ним — пустая полоса.
+    // Ставим его по центру этих же границ; когда редактор выше (ступени, боль)
+    // отступ нуляевой, и ничего не уезжает за обрезку.
+    const tableBox = tableHSV.value + SPACING.md * 2;
+    const centered = editorHSV.value > 0 ? Math.max(0, (tableBox - editorHSV.value) / 2) : 0;
+    return {
+      opacity: morph.value,
+      transform: [{ translateX: tx }, { translateY: centered * morph.value }, { scale: s }],
+    };
   });
 
   // MORF-PAIN: тот же morph-слот, второй редактор. kind решает, что
   // разворачивается под шапкой «RPE · подход N» / «Боль · упражнение».
-  const [editorKind, setEditorKind] = useState<'rpe' | 'pain'>('rpe');
+  const [editorKind, setEditorKind] = useState<'rpe' | 'pain' | 'steps'>('rpe');
   const painOpenPrev = useRef(false);
   useEffect(() => {
     if (painMorphOpen && !painOpenPrev.current) {
@@ -879,8 +840,14 @@ export const SetsGrid = memo(function SetsGrid({
     const shouldStart =
       timerSettings.autoStartAfterEverySet || (timerSettings.autoStartRest && allSetsDone);
 
+    // SET-TECH К1-7: отдых не запускаем, пока открыта ТАБЛИЦА СТУПЕНЕЙ — внутри
+    // приёма отдыха нет (спека §11), а последняя ступень заполняется ровно тогда,
+    // когда человек ещё смотрит в таблицу. Для шкалы усилия и боли поведение не
+    // менялось: там автоотдых работал и раньше, сужать его под этот пакет не
+    // просили.
     if (
       shouldStart &&
+      !(editingActive && editorKind === 'steps') &&
       completedSets > 0 &&
       completedSets !== restStartedRef.current &&
       restSeconds > 0
@@ -893,6 +860,8 @@ export const SetsGrid = memo(function SetsGrid({
     }
   }, [
     completedSets,
+    editingActive,
+    editorKind,
     timerSettings.autoStartAfterEverySet,
     timerSettings.autoStartRest,
     allSetsDone,
@@ -1206,6 +1175,100 @@ export const SetsGrid = memo(function SetsGrid({
     [isSetCompleted, editingIdxSV, totalSetsSV]
   );
 
+  /**
+   * SET-TECH: открыть таблицу ступеней. Приём НЕ создаётся отсюда — его включает
+   * человек в настройках упражнения (шестерёнка на экране тренировки или редактор
+   * программы), и пока он не включён, слот остаётся обычным (вердикт владельца
+   * 02.11: «все упражнения по умолчанию без этого функционала»).
+   */
+  const handleOpenSteps = useCallback(
+    (setIndex: number) => {
+      const set = setsRef.current[setIndex];
+      if (!set || !isChainSlot(set)) return;
+      editingIdxSV.value = setIndex;
+      totalSetsSV.value = setsRef.current.length;
+      setEditorKind('steps');
+      setEditorSetIndex(setIndex);
+      setEditorReady(false);
+      setEditorMounted(true);
+      setFeedbackSetIndex(setIndex);
+    },
+    [editingIdxSV, totalSetsSV]
+  );
+
+  /**
+   * Правка ступени: тот же кламп, что у ячеек сетки (вес — по максимуму кг).
+   * Если только что ввели вес ПЕРВОЙ ступени, остальные пустые ячейки
+   * заполняются подсказкой (−30 % на ступень для «Дроп-сета», +30 % для
+   * «Лестницы», округление до реального номинала снаряда). Ручной ввод не
+   * перетирается, повторы не подсказываются (вердикты 03.11).
+   */
+  const handleStepChange = useCallback(
+    (stepIndex: number, field: 'weight' | 'reps' | 'reps_left' | 'reps_right', value: string) => {
+      if (!setSlotSteps || feedbackSetIndex === null) return;
+      const slot = setsRef.current[feedbackSetIndex];
+      const steps = slot?.steps;
+      if (!slot || !steps || !steps[stepIndex]) return;
+      const clamped =
+        field === 'weight'
+          ? clampNumericValue(value, MAX_WEIGHT_KG)
+          : clampNumericValue(value, MAX_REPS);
+
+      const next = [...steps];
+      const edited: SetStep = { ...next[stepIndex], [field]: clamped };
+      // Ручной вес перестаёт быть подсказанным — следующая подсказка его не тронет.
+      if (field === 'weight') edited.suggested = false;
+      next[stepIndex] = edited;
+      if (field === 'weight' && stepIndex === 0 && slot.techniqueKind) {
+        const filled = fillSuggestedWeights(
+          next,
+          slot.techniqueKind,
+          equipmentKey ? equipmentKey.split('|') : undefined,
+          unit === 'kg' ? barWeight : lbToKg(barWeight)
+        );
+        setSlotSteps(exerciseIndex, feedbackSetIndex, filled);
+        return;
+      }
+      setSlotSteps(exerciseIndex, feedbackSetIndex, next);
+    },
+    [setSlotSteps, feedbackSetIndex, exerciseIndex, equipmentKey, unit, barWeight]
+  );
+
+  /**
+   * Новая ступень. Роли пересобираются по типу приёма, а не дописываются
+   * наугад: у «Лестницы» прибавляется верх (прежний верх становится подъёмом),
+   * у «Дроп-сета» — ещё один сброс вниз.
+   */
+  const handleStepAdd = useCallback(() => {
+    if (!setSlotSteps || feedbackSetIndex === null) return;
+    const slot = setsRef.current[feedbackSetIndex];
+    const steps = slot?.steps ?? [];
+    if (!slot?.techniqueKind || !canAddStep(steps)) return;
+    const kind = slot.techniqueKind;
+    const next = rolesForTechnique(kind, steps.length + 1).map((role, i) => {
+      const old = steps[i];
+      return old ? { ...old, role } : { weight: '', reps: '', reps_left: '', reps_right: '', role };
+    });
+    setSlotSteps(exerciseIndex, feedbackSetIndex, next);
+  }, [setSlotSteps, feedbackSetIndex, exerciseIndex]);
+
+  const handleStepRemove = useCallback(
+    (stepIndex: number) => {
+      if (!setSlotSteps || feedbackSetIndex === null) return;
+      const slot = setsRef.current[feedbackSetIndex];
+      const steps = slot?.steps ?? [];
+      if (!slot?.techniqueKind || steps.length <= 2) return; // с одной ступенью это уже не приём
+      const kept = steps.filter((_, i) => i !== stepIndex);
+      const kind = slot.techniqueKind;
+      setSlotSteps(
+        exerciseIndex,
+        feedbackSetIndex,
+        rolesForTechnique(kind, kept.length).map((role, i) => ({ ...kept[i], role }))
+      );
+    },
+    [setSlotSteps, feedbackSetIndex, exerciseIndex]
+  );
+
   // Подтверждение вторым тапом: запись патча + морфинг таблицы обратно.
   const handleRpeConfirm = useCallback(
     (patch: SetFeedbackPatch) => {
@@ -1338,12 +1401,18 @@ export const SetsGrid = memo(function SetsGrid({
           >
             <Gauge size={16} color={colors.primary} strokeWidth={2} />
             <Text style={[cardStyles.setsHeaderText, { color: colors.textPrimary }]}>
-              {editorKind === 'pain' ? 'Боль · упражнение' : `RPE · подход ${editorSetIndex + 1}`}
+              {editorKind === 'pain'
+                ? 'Боль · упражнение'
+                : editorKind === 'steps'
+                  ? `Ступени · подход ${editorSetIndex + 1}`
+                  : `RPE · подход ${editorSetIndex + 1}`}
             </Text>
             <PressableScale
               onPress={editorKind === 'pain' ? closePainMorph : closeRpeEditor}
               accessibilityRole="button"
-              accessibilityLabel="Отменить ввод RPE"
+              accessibilityLabel={
+                editorKind === 'steps' ? 'Вернуться к сетке подходов' : 'Отменить ввод RPE'
+              }
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               style={{
                 marginLeft: 'auto',
@@ -1634,6 +1703,7 @@ export const SetsGrid = memo(function SetsGrid({
                 colors={colors}
                 cardStyles={cardStyles}
                 onOpenFeedback={handleOpenFeedback}
+                onOpenSteps={handleOpenSteps}
                 onToggleWarmup={handleToggleWarmup}
                 shouldShowRpeChip={shouldShowRpeChip}
                 isUnilateral={isUnilateral}
@@ -1669,6 +1739,23 @@ export const SetsGrid = memo(function SetsGrid({
                 onClear={handlePainClear}
                 onOpenDetail={handlePainDetail}
                 colors={colors}
+              />
+            ) : editorKind === 'steps' ? (
+              <StepsEditor
+                key={`steps-${editorSetIndex}`}
+                setNumber={editorSetIndex + 1}
+                steps={sets[editorSetIndex].steps ?? []}
+                isUnilateral={isUnilateral}
+                unit={unit}
+                toDisplay={toDisplay}
+                fromDisplay={fromDisplay}
+                targets={sets[editorSetIndex].targets}
+                colors={colors}
+                cardStyles={cardStyles}
+                onChangeStep={handleStepChange}
+                onAddStep={handleStepAdd}
+                onRemoveStep={handleStepRemove}
+                onSave={closeRpeEditor}
               />
             ) : (
               <RpeEditor

@@ -145,6 +145,12 @@ export const DayCard = memo(function DayCard({
             <Text style={[cardStyles.dayCardExerciseItemName, { flex: 1 }]} numberOfLines={2}>
               {exercise.exercise_name}
             </Text>
+            {/* SET-TECH К3 (заглушка): метка круга связки из настроек упражнения. */}
+            {exercise.block_label ? (
+              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.info }}>
+                {exercise.block_label}
+              </Text>
+            ) : null}
             <View style={cardStyles.dayCardExerciseSchemePill}>
               <Text style={cardStyles.dayCardExerciseSchemePillText}>
                 {exercise.sets} × {exercise.reps_range}

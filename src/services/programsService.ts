@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import type { Database, Json } from '../types/database.types';
-import { ProgressionPolicy } from '../types/workout';
+import { ProgressionPolicy, TechniqueKind } from '../types/workout';
+import { MAX_STEPS, type TechniqueChoice } from '../engine/setChain';
 
 // ============================================================================
 // ТИПЫ
@@ -62,6 +63,10 @@ export interface ProgramExercise {
   target_rpe?: number | null;
   /** P1.1: Политика прогрессии. */
   progression_policy?: ProgressionPolicy;
+  /** SET-TECH: приёмы по подходам плана (по одному выбору на подход, null — без приёма). */
+  approaches?: TechniqueChoice[] | null;
+  /** SET-TECH К3 (заглушка): метка круга связки — A1, A2 …; на день пока не влияет. */
+  block_label?: string | null;
   isNew?: boolean;
 }
 
@@ -163,6 +168,8 @@ interface ProgramExerciseRow {
   target_rpe: number | null;
   /** P1.1: Политика прогрессии. */
   progression_policy: string | null;
+  /** SET-TECH К3 (заглушка): метка круга связки — A1, A2 … */
+  block_label: string | null;
   exercises: { primary_muscles: string[] } | null;
 }
 
@@ -197,6 +204,9 @@ function mapExercise(ex: ProgramExerciseRow): ProgramExercise {
     primary_muscles: ex.exercises?.primary_muscles || [],
     target_rpe: ex.target_rpe,
     progression_policy: (ex.progression_policy as ProgressionPolicy) || 'linear',
+    // SET-TECH: метка связки приезжает из строки упражнения, приёмы подходов
+    // догружаются отдельно (см. fetchApproachesByExercise).
+    block_label: ex.block_label ?? null,
   };
 }
 
@@ -356,6 +366,65 @@ export async function deleteProgram(programId: string, userId: string): Promise<
 // ============================================================================
 // ЗАГРУЗКА ПРОГРАММЫ С ФАЗАМИ
 // ============================================================================
+
+/** Строка плана ступеней (`program_exercise_sets`): одна строка = одна ступень. */
+interface PlanStepRow {
+  program_exercise_id: string;
+  set_number: number;
+  step_index: number;
+  kind: string;
+}
+
+/**
+ * SET-TECH К2: план ступеней по упражнениям дня. Отдельный пакетный запрос, а не
+ * вложенный embed: до выкладки миграции таблицы `program_exercise_sets` нет, и
+ * embed уронил бы загрузку ВСЕХ программ (включая каталожные), а здесь отсутствие
+ * таблицы стоит одно предупреждение в лог и пустой список приёмов.
+ */
+async function fetchApproachesByExercise(
+  exerciseIds: string[]
+): Promise<Map<string, TechniqueChoice[]>> {
+  const result = new Map<string, TechniqueChoice[]>();
+  if (exerciseIds.length === 0) return result;
+
+  const { data, error } = await supabase
+    .from('program_exercise_sets')
+    .select('program_exercise_id, set_number, step_index, kind')
+    .in('program_exercise_id', exerciseIds);
+  if (error) {
+    console.warn('[programsService] план ступеней не прочитан:', error.message);
+    return result;
+  }
+
+  const grouped = new Map<string, Map<number, string[]>>();
+  ((data ?? []) as unknown as PlanStepRow[]).forEach((row) => {
+    const bySet = grouped.get(row.program_exercise_id) ?? new Map<number, string[]>();
+    bySet.set(row.set_number, [...(bySet.get(row.set_number) ?? []), row.kind]);
+    grouped.set(row.program_exercise_id, bySet);
+  });
+
+  grouped.forEach((bySet, exerciseId) => {
+    const maxSet = Math.max(...bySet.keys());
+    const choices: TechniqueChoice[] = [];
+    for (let set = 1; set <= maxSet; set++) {
+      const kinds = bySet.get(set);
+      if (!kinds || kinds.length < 2) {
+        choices.push({ kind: null, steps: 2 });
+        continue;
+      }
+      const kind: TechniqueKind | null = kinds.includes('drop')
+        ? 'drop'
+        : kinds.includes('rise')
+          ? 'ladder'
+          : null;
+      choices.push({ kind, steps: Math.min(kinds.length, MAX_STEPS) });
+    }
+    result.set(exerciseId, choices);
+  });
+
+  return result;
+}
+
 export async function getProgramWithPhases(programId: string): Promise<Program | null> {
   const { data: program, error } = await supabase
     .from('programs')
@@ -379,6 +448,21 @@ export async function getProgramWithPhases(programId: string): Promise<Program |
   const flatDays = phases.flatMap((p) =>
     (p.days || []).filter((d: ProgramDay) => (d.week_number ?? 1) === 1)
   );
+
+  // SET-TECH К2: приёмы по подходам догружаются вторым запросом — пустой список
+  // означает «в плане приёмов нет», а не «не удалось прочитать» (предупреждение
+  // выше).
+  const approaches = await fetchApproachesByExercise(
+    flatDays.flatMap((day) => (day.exercises || []).map((ex) => ex.id))
+  );
+  if (approaches.size > 0) {
+    flatDays.forEach((day) =>
+      (day.exercises || []).forEach((ex) => {
+        const choices = approaches.get(ex.id);
+        if (choices) ex.approaches = choices;
+      })
+    );
+  }
 
   return { ...mapProgramRow(programRow), phases, days: flatDays };
 }

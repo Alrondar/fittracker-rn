@@ -33,6 +33,7 @@ import { PhaseCard } from '../../../src/components/program/PhaseCard';
 import { ProgramHero } from '../../../src/components/program/ProgramHero';
 import { ProgramEditorModals } from '../../../src/components/program/ProgramEditorModals';
 import type { ProgramPhase } from '../../../src/services/programsService';
+import { supersetLabel } from '../../../src/engine/setChain';
 
 export default function ProgramEditScreen() {
   const { id } = useLocalSearchParams();
@@ -316,7 +317,18 @@ export default function ProgramEditScreen() {
             // Находим реальный flatIndex дня
             const flatIndex = allDays.findIndex((d) => d.id === selectedDay.id);
             if (flatIndex >= 0) {
-              updateExerciseParams(flatIndex, selectedExerciseIndex, params);
+              // SET-TECH: «Суперсет» из списка — не приём подхода, а метка круга
+              // на всём упражнении. Номер = сколько упражнений этого дня уже
+              // помечены (A1, A2, …); на день метка пока не влияет (круг К3).
+              const { superset, ...rest } = params;
+              const labelled = (allDays[flatIndex]?.exercises ?? []).filter(
+                (item, i) => i !== selectedExerciseIndex && item.block_label
+              );
+              const patch = {
+                ...rest,
+                block_label: superset ? supersetLabel(labelled.length + 1) : null,
+              };
+              updateExerciseParams(flatIndex, selectedExerciseIndex, patch);
             }
             setShowExerciseSettings(false);
           }

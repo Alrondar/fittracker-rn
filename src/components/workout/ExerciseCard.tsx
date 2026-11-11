@@ -23,6 +23,7 @@ import {
   AlternativeExercise,
   SetData,
   SetFeedbackPatch,
+  SetStep,
   WorkoutCardDisplayMode,
   ExercisePainState,
 } from '../../types/workout';
@@ -52,6 +53,8 @@ interface ExerciseCardProps {
   addSet: (exerciseIndex: number, count?: number) => void;
   /** WARMUP-3d (ENG-12): разминочная лесенка, пробрасывается в SetsGrid. */
   addWarmupRamp?: (exerciseIndex: number, steps: { weightKg: number; reps: number }[]) => void;
+  /** SET-TECH К1: собрать приём в слоте или снять его; правка ступени. */
+  setSlotSteps?: (exerciseIndex: number, setIndex: number, steps: SetStep[]) => void;
   showWarmupRamp?: boolean;
   /** WARMUP-3d: плашка лесенки скрыта (состояние живёт на экране, не в карточке). */
   rampHidden?: boolean;
@@ -104,6 +107,7 @@ export const ExerciseCard = memo(function ExerciseCard({
   updateSetFeedback,
   addSet,
   addWarmupRamp,
+  setSlotSteps,
   showWarmupRamp,
   rampHidden,
   onHideRamp,
@@ -303,6 +307,7 @@ export const ExerciseCard = memo(function ExerciseCard({
             updateSetFeedback={updateSetFeedback}
             addSet={addSet}
             addWarmupRamp={addWarmupRamp}
+            setSlotSteps={setSlotSteps}
             showWarmupRamp={showWarmupRamp}
             rampHidden={rampHidden}
             onHideRamp={onHideRamp}

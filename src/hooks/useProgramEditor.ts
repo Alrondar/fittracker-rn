@@ -238,6 +238,11 @@ export function useProgramEditor(
                 // FD-4: политика прогрессии должна доезжать до RPC — раньше
                 // терялась здесь, и даже сохранённый picker не влиял на шаблон
                 progression_policy: exercise.progression_policy ?? 'linear',
+                // SET-TECH К2: приёмы по подходам и метка связки едут тем же
+                // jsonb-деревом — тело save_program_snapshot расписывает подходы
+                // строками в program_exercise_sets. Пустой список = приёмов нет.
+                approaches: exercise.approaches ?? [],
+                block_label: exercise.block_label ?? null,
                 position: exIndex + 1,
               })),
             })),
@@ -303,8 +308,12 @@ export function useProgramEditor(
   };
 
   const updateSchedule = (newSchedule: string[]) => {
-    if (!editedProgram) return;
-    setEditedProgram({ ...editedProgram, schedule: newSchedule });
+    // Позиция 7-1: экран программы рисует program, а черновик editedProgram
+    // существует только в режиме правки — вне него прежняя запись молча
+    // никуда не попадала, и сохранённое расписание было видно лишь после
+    // перезахода. Правим отображаемый объект всегда, черновик — если он есть.
+    setProgram((prev) => (prev ? { ...prev, schedule: newSchedule } : prev));
+    if (editedProgram) setEditedProgram({ ...editedProgram, schedule: newSchedule });
   };
 
   const onExerciseDragEnd = (dayIndex: number, data: ProgramExercise[]) => {

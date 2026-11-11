@@ -35,6 +35,8 @@ export interface UseProgramsReturn {
   programs: Program[];
   loading: boolean;
   error: boolean;
+  /** Ошибка рефетча при живом кэше: отличает «не удалось обновить» от «нечего показать». */
+  refetchError: boolean;
   retry: () => void;
   refreshing: boolean;
   hasMore: boolean;
@@ -318,6 +320,10 @@ export function usePrograms(options: UseProgramsOptions): UseProgramsReturn {
     programs,
     loading: isLoading,
     error: isError && programs.length === 0,
+    // Отдельный флаг для плашки на непустом списке: `error` выше означает
+    // «показывать нечего», и gates вида «ошибка && есть данные» на нём не
+    // срабатывал никогда — плашка устаревших данных была недостижима.
+    refetchError: isError,
     retry: refetch,
     refreshing: isRefetching,
     hasMore: hasNextPage ?? false,

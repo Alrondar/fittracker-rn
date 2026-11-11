@@ -7,6 +7,53 @@ export type SetFeedbackPatch = Partial<
   Pick<SetData, 'rpe' | 'rir' | 'difficulty' | 'isWarmup' | 'estimatedReps'>
 >;
 
+/**
+ * SET-TECH (02.11): роль строки подхода. Строка лога = одна ступень, поэтому роль
+ * живёт на строке: `top` — верхняя ступень приёма (с неё берутся рекорд и
+ * рекомендация), `drop` — ступень сброса веса вниз, `rise` — ступень подъёма веса
+ * вверх (приём «Лестница»; в объёме состоит, в рекорд не идёт), `warmup` —
+ * разминочная/подводящая (наследник флага «разминочный»), `working` — обычный
+ * одиночный подход. Правила учёта по ролям — src/engine/setChain.ts и спека
+ * SET-TECH §11.
+ */
+export type SetRole = 'working' | 'warmup' | 'top' | 'drop' | 'rise';
+
+/**
+ * Ступень приёма в терминах экрана: поля строковые, их вводит человек. Усилие (RPE)
+ * здесь не хранится — отметка одна на весь подход (вердикт 02.11): она живёт на
+ * SetData.rpe, а запись кладёт значение в последнюю ступень цепочки.
+ */
+export interface SetStep {
+  weight: string;
+  reps: string;
+  reps_left?: string;
+  reps_right?: string;
+  role: SetRole;
+  /**
+   * Вес подставлен подсказкой приёма, а не вписан руками (вердикт 4.20). Такая
+   * ячейка перезаписывается следующей подсказкой: человек печатает «20», и после
+   * промежуточного «2» подставленная ступень должна пересчитаться, а не
+   * застревать на месте. Ручная правка флаг снимает.
+   */
+  suggested?: boolean;
+}
+
+/**
+ * SET-TECH: какой приём включён у подхода. `drop` — «Дроп-сет» (вес падает),
+ * `ladder` — «Лестница» (вес растёт). Включается только человеком в настройках
+ * упражнения, по умолчанию приёма нет (вердикт владельца 02.11).
+ */
+export type TechniqueKind = 'drop' | 'ladder';
+
+/** Плоская строка плана ступеней, как она лежит в *_exercise_sets. */
+export interface PlannedStepRow {
+  set_number: number;
+  step_index: number;
+  kind: SetRole;
+  target_weight_kg?: number | null;
+  target_reps?: number | null;
+}
+
 export interface SetData {
   weight: string;
   reps: string;
@@ -21,6 +68,23 @@ export interface SetData {
    * При toggle on на последнем сете — автоматически добавляется новый рабочий сет.
    */
   isWarmup?: boolean;
+  /**
+   * SET-TECH: ступени приёма. Пусто или одна ступень = обычный подход; больше —
+   * подход-приём, и тогда weight/reps этого слота на экране не рисуются: вместо
+   * них кнопка, открывающая таблицу ступеней (спека §6.1–6.3).
+   */
+  steps?: SetStep[];
+  /** SET-TECH: роль строки для подходов без цепочки (наследник isWarmup). */
+  setRole?: SetRole;
+  /** SET-TECH: номер логического подхода; null = строка сама является подходом. */
+  setGroup?: number | null;
+  /** SET-TECH: включённый приём слота (`drop` / `ladder`), null — приёма нет.
+   * Не путать с `ExerciseData.technique` — там текст описания техники. */
+  techniqueKind?: TechniqueKind | null;
+  /** Готовая подпись кнопки для сетки: «Дроп-сет 1», «Лестница 2» … */
+  techniqueLabel?: string;
+  /** Цели ступеней из плана (тот же формат, что `steps`) — подсказка на экране. */
+  targets?: SetStep[];
   // FEAT-1.1: данные из последней тренировки для подсказки прогрессии
   previousWeight?: number | null;
   previousReps?: number | null;

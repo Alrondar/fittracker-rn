@@ -17,9 +17,18 @@ import {
   ExerciseData,
   SetData,
   SetFeedbackPatch,
+  SetStep,
   ExercisePainState,
   AlternativeExercise,
 } from '../types/workout';
+import {
+  applyTechniquesToSets,
+  mirrorTopStep,
+  plannedRowsForSets,
+  techniquesChanged,
+  techniquesOfSets,
+  type TechniqueChoice,
+} from '../engine/setChain';
 import {
   replaceExerciseInProgram,
   addExerciseToProgramBelow,
@@ -54,6 +63,7 @@ import {
   FetchAlternativesResult,
   updateWorkout,
   upsertWorkoutLogs,
+  replaceWorkoutExerciseSteps,
   updateWorkoutExerciseId,
   updateWorkoutExerciseSettings,
   addWorkoutExerciseBelow,
@@ -68,7 +78,30 @@ import {
   injectPreviousData,
   buildPainStateMap,
 } from './workout/useWorkoutSession.mapper';
+import { buildLogRows } from './workout/setRowExpansion';
 import type { RecentLog } from './workout/useWorkoutSession.types';
+
+/**
+ * Изменение числа подходов: новые слоты наследуют подсказку «прошлого раза» от
+ * последнего заполненного, лишние отсекаются срезом. Чистая — так приёмы
+ * (SET-TECH) можно накладывать на уже пересобранное число слотов в том же проходе.
+ */
+function resizeSets(sets: SetData[], newSetsCount: number): SetData[] {
+  const next = [...sets];
+  const lastSetWithHistory = [...next].reverse().find((s) => s.previousWeight != null);
+  while (next.length < newSetsCount) {
+    next.push({
+      weight: '',
+      reps: '',
+      reps_left: '',
+      reps_right: '',
+      previousWeight: lastSetWithHistory?.previousWeight ?? null,
+      previousReps: lastSetWithHistory?.previousReps ?? null,
+      previousRpe: lastSetWithHistory?.previousRpe ?? null,
+    });
+  }
+  return next.slice(0, newSetsCount);
+}
 
 export function useWorkoutSession(workoutId: string, userId: string | null) {
   const router = useRouter();
@@ -246,41 +279,18 @@ export function useWorkoutSession(workoutId: string, userId: string | null) {
     let failures = 0;
     const sentKeys: string[] = [];
     const promises = entries.map(async ([workoutExerciseId, exerciseLogs]) => {
-      // Сначала маппим с сохранением оригинального индекса (set_number), затем фильтруем пустые
-      const formattedLogs = exerciseLogs
-        .map((set, index) => ({
-          set_number: index + 1,
-          weight_kg: set.weight ? parseFloat(set.weight) : null,
-          reps: set.reps ? parseInt(set.reps) : (set.estimatedReps ?? null),
-          reps_left: set.reps_left ? parseInt(set.reps_left) : null,
-          reps_right: set.reps_right ? parseInt(set.reps_right) : null,
-          completed_at: now.toISOString(),
-          rpe: set.rpe ?? null,
-          rir: set.rir ?? null,
-          difficulty: set.difficulty ?? null,
-          is_warmup: set.isWarmup ?? false,
-          is_estimated_reps: set.reps === '' && set.estimatedReps != null,
-        }))
-        .filter(
-          (log) =>
-            log.weight_kg !== null ||
-            log.reps !== null ||
-            log.reps_left !== null ||
-            log.reps_right !== null ||
-            // F3 (17.10): сет, где заполнены только обратная связь (RPE/RIR/
-            // сложность), раньше отсекался на клиенте и не уходил в БД вообще —
-            // после возврата отметка усилия исчезала. Читатели нагрузки
-            // (рекомендации, прогноз, недельный объём) такие строки фильтруют,
-            // чтобы пустой по весу сет не сбил «Прошлый/Рекомендую».
-            log.rpe !== null ||
-            log.rir !== null ||
-            log.difficulty !== null
-        );
+      // SET-TECH К1: слот экрана разворачивается в строки — обычный подход даёт
+      // одну строку, приём по строке на ступень с общим номером подхода. Пустые
+      // строки вырезаются внутри развёртки (наследие F3: сет без веса и без
+      // обратной связи в базу не уходит).
+      const formattedLogs = buildLogRows(exerciseLogs, now.toISOString());
 
       if (formattedLogs.length === 0) return;
 
       try {
-        // F5: длина массива экрана = верхняя граница заменяемого диапазона.
+        // F5: верхняя граница заменяемого диапазона — число ПОДХОДОВ экрана, а не
+        // число строк: RPC зачищает по coalesce(set_group, set_number), иначе
+        // снятый приём оставил бы в базе хвост ступеней.
         await upsertWorkoutLogs(workoutExerciseId, formattedLogs, exerciseLogs.length);
         // CONN-1: сервер подтвердил группу — она уходит и из буфера журнала, и из
         // файла. Без этого следующий ввод по другому упражнению перезаписал бы
@@ -717,6 +727,36 @@ export function useWorkoutSession(workoutId: string, userId: string | null) {
     [scheduleFlush, persistExerciseSettings, queueOutboxWrite]
   );
 
+  // ============================================================================
+  // SET-TECH: приём внутри слота (ступени)
+  // ============================================================================
+  /**
+   * Изменить ступени приёма в слоте (добавить/убрать ступень в таблице). Приём
+   * здесь уже включён — включают его настройками упражнения (`updateExerciseSettings`),
+   * снять отсюда нельзя.
+   */
+  const setSlotSteps = useCallback(
+    (exerciseIndex: number, setIndex: number, steps: SetStep[]) => {
+      const exercise = exercisesRef.current[exerciseIndex];
+      const current = exercise?.sets[setIndex];
+      if (!exercise || !current) return;
+
+      const nextSlot: SetData = mirrorTopStep({ ...current, steps });
+
+      const nextSets = [...exercise.sets];
+      nextSets[setIndex] = nextSlot;
+      setExercises((prev) => {
+        const updated = [...prev];
+        updated[exerciseIndex] = { ...updated[exerciseIndex], sets: nextSets };
+        return updated;
+      });
+      pendingLogsRef.current.set(exercise.workout_exercise_id, nextSets);
+      queueOutboxWrite(exercise.workout_exercise_id, nextSets);
+      scheduleFlush();
+    },
+    [scheduleFlush, queueOutboxWrite]
+  );
+
   /**
    * WARMUP-3d (ENG-12): разминочная лесенка. Подходы добавляются В КОНЕЦ
    * таблицы с флагом isWarmup — номера рабочих подходов (set_number) не
@@ -753,7 +793,7 @@ export function useWorkoutSession(workoutId: string, userId: string | null) {
         return updated;
       });
       // Снаружи апдейтера (§9): предзаполненный вес — уже данные, их надо
-      // отфlushить, иначе после перезахода строки вернутся пустыми.
+      // сбросить в базу, иначе после перезахода строки вернутся пустыми.
       pendingLogsRef.current.set(exercise.workout_exercise_id, nextSets);
       queueOutboxWrite(exercise.workout_exercise_id, nextSets);
       scheduleFlush();
@@ -785,6 +825,18 @@ export function useWorkoutSession(workoutId: string, userId: string | null) {
   );
 
   const isSetCompleted = useCallback((set: SetData): boolean => {
+    // SET-TECH (спека §11): приём закрыт только когда заполнены ВСЕ его ступени.
+    // Без этого отдых стартовал бы после верхней ступени, а счётчик показывал бы
+    // подход как сделанный на середине цепочки.
+    if (set.steps && set.steps.length > 1) {
+      return set.steps.every(
+        (step) =>
+          step.weight !== '' ||
+          step.reps !== '' ||
+          (step.reps_left ?? '') !== '' ||
+          (step.reps_right ?? '') !== ''
+      );
+    }
     // `?? ''` — защита от отсутствующих ключей reps_left/right: undefined !== '' иначе
     // считает пустой сет завершённым (ломает RecommendationCard, RPE-чипы, автостарт отдыха)
     return (
@@ -795,51 +847,72 @@ export function useWorkoutSession(workoutId: string, userId: string | null) {
     );
   }, []);
 
+  /**
+   * Модалка настроек упражнения (шестерёнка): число подходов, отдых и — с круга
+   * К2 — приёмы по подходам. Все три вещи считаются В ОДНОМ проходе: `techniques`
+   * применяется к уже изменённому списку слотов, иначе второй шаг читал бы ref до
+   * среза/роста и откатил бы его.
+   *
+   * Приём включается только здесь или в редакторе программы (вердикт 02.11):
+   * упражнение по умолчанию идёт без приёма, кнопка в карточке появляется у
+   * включённого слота.
+   */
   const updateExerciseSettings = useCallback(
-    (exerciseIndex: number, newSetsCount: number, newRestSeconds: number) => {
+    (
+      exerciseIndex: number,
+      newSetsCount: number,
+      newRestSeconds: number,
+      techniques?: TechniqueChoice[]
+    ) => {
+      const exercise = exercisesRef.current[exerciseIndex];
+      if (!exercise) return;
+      const weId = exercise.workout_exercise_id;
+      const techniquesDirty = techniques
+        ? techniquesChanged(techniquesOfSets(exercise.sets), techniques)
+        : false;
+
+      const nextSets = techniques
+        ? applyTechniquesToSets(resizeSets(exercise.sets, newSetsCount), techniques)
+        : resizeSets(exercise.sets, newSetsCount);
+
       setExercises((prev) => {
         const updated = [...prev];
-        const exercise = { ...updated[exerciseIndex] };
-        const sets = [...exercise.sets];
-        const lastSetWithHistory = [...sets].reverse().find((s) => s.previousWeight != null);
-        while (sets.length < newSetsCount) {
-          sets.push({
-            weight: '',
-            reps: '',
-            reps_left: '',
-            reps_right: '',
-            previousWeight: lastSetWithHistory?.previousWeight ?? null,
-            previousReps: lastSetWithHistory?.previousReps ?? null,
-            previousRpe: lastSetWithHistory?.previousRpe ?? null,
-          });
-        }
-        exercise.sets = sets.slice(0, newSetsCount);
-        exercise.target_sets = newSetsCount;
-        exercise.rest_seconds = newRestSeconds;
-        updated[exerciseIndex] = exercise;
+        updated[exerciseIndex] = {
+          ...updated[exerciseIndex],
+          sets: nextSets,
+          target_sets: newSetsCount,
+          rest_seconds: newRestSeconds,
+        };
         return updated;
       });
+
       // VF-4/FD12-4: persist — иначе при перезаходе mapper обрежет сеты до старого
       // target_sets, а отдых откатится к плану. Наружу updaters (апдейтер остаётся
       // чистым — CLAUDE.md §9).
-      const weId = exercisesRef.current[exerciseIndex]?.workout_exercise_id;
       if (weId)
         persistExerciseSettings(weId, { target_sets: newSetsCount, rest_seconds: newRestSeconds });
 
       // F2/F5 (17.10): осознанное СОКРАЩЕНИЕ числа подходов должно уехать в БД
       // сразу. Ф5 заменяет только диапазон 1..p_total_sets, поэтому без этого
       // сигнала убранный подход при следующем открытии вернулся бы (Ф2 рисует
-      // max(target_sets, сохранённый максимум)). Длина берётся из среза, который
-      // видит пользователь, а не из target_sets: при живой сетке 5 и устаревшем
-      // target_sets 3 (путь addSet) именно срез отражает намерение.
-      const before = exercisesRef.current[exerciseIndex]?.sets ?? [];
-      if (weId && before.length > newSetsCount) {
-        pendingLogsRef.current.set(weId, before.slice(0, newSetsCount));
+      // max(target_sets, сохранённый максимум)).
+      // SET-TECH: включённый приём тоже меняет набор строк (подход раскладывается
+      // в ступени), поэтому смена приёмов идёт в тот же журнал.
+      if (weId && (exercise.sets.length > newSetsCount || techniquesDirty)) {
+        pendingLogsRef.current.set(weId, nextSets);
         queueOutboxWrite(
           weId,
-          before.slice(0, newSetsCount).map((s) => ({ ...s }))
+          nextSets.map((s) => ({ ...s }))
         );
         scheduleFlush();
+      }
+
+      // План ступеней снимка дня (К2): перезапись полная — строк либо столько,
+      // сколько ступеней включено, либо ни одной.
+      if (weId && techniquesDirty) {
+        replaceWorkoutExerciseSteps(weId, plannedRowsForSets(nextSets)).catch((error) =>
+          console.warn('[useWorkoutSession] план ступеней не сохранён:', error)
+        );
       }
     },
     [persistExerciseSettings, scheduleFlush, queueOutboxWrite]
@@ -1703,6 +1776,8 @@ export function useWorkoutSession(workoutId: string, userId: string | null) {
     updateSetFeedback,
     addSet,
     addWarmupRampSets,
+    // SET-TECH: приём внутри слота
+    setSlotSteps,
     applyProgression,
     isSetCompleted,
     updateExerciseSettings,

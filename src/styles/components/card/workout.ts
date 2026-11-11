@@ -126,6 +126,30 @@ export const createWorkoutCardStyles = (colors: any) =>
       textAlign: 'center',
       width: '100%',
     } as TextStyle,
+    // SET-TECH (вердикт 03.11): ячейка приёма склеена из двух половин — веса
+    // ступеней сверху, повторы снизу, между ними линия. Половина живёт в своей
+    // строке сетки, поэтому верхняя подтянута ровно на отступ второй строки.
+    chainCellHalf: {
+      paddingVertical: 5,
+      justifyContent: 'center',
+      gap: 2,
+    } as ViewStyle,
+    chainCellTop: {
+      borderBottomLeftRadius: 0,
+      borderBottomRightRadius: 0,
+      borderBottomWidth: 0,
+      marginBottom: -8,
+    } as ViewStyle,
+    chainCellBottom: {
+      borderTopLeftRadius: 0,
+      borderTopRightRadius: 0,
+      minHeight: 32,
+    } as ViewStyle,
+    chainCellCaption: {
+      fontSize: 10,
+      fontWeight: '600',
+      textAlign: 'center',
+    } as TextStyle,
     // ===== КНОПКА ОТДЫХА =====
     restButton: {
       marginTop: SPACING.md,
@@ -200,6 +224,54 @@ export const createWorkoutCardStyles = (colors: any) =>
       fontWeight: 'bold',
       minWidth: 40,
       textAlign: 'center',
+    } as TextStyle,
+    // SET-TECH (02.11): строка приёма в шторке настроек — подход + переключатель
+    // + число ступеней. Приём включается только здесь или в редакторе программы.
+    settingsSheetTechniqueRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      marginBottom: SPACING.sm,
+    } as ViewStyle,
+    settingsSheetTechniqueIndex: {
+      fontSize: 14,
+      fontWeight: '600',
+      width: 64,
+    } as TextStyle,
+    settingsSheetTechniqueOption: {
+      flex: 1,
+      minHeight: 44,
+      borderRadius: BORDER_RADIUS.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: SPACING.sm,
+    } as ViewStyle,
+    settingsSheetTechniqueOptionText: {
+      fontSize: 14,
+      fontWeight: '600',
+    } as TextStyle,
+    settingsSheetTechniqueSteps: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+    } as ViewStyle,
+    settingsSheetTechniqueStepButton: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+    } as ViewStyle,
+    settingsSheetTechniqueStepText: {
+      fontSize: 14,
+      fontWeight: '700',
+      width: 16,
+      textAlign: 'center',
+    } as TextStyle,
+    settingsSheetHint: {
+      fontSize: 13,
+      lineHeight: 18,
+      marginBottom: SPACING.md,
     } as TextStyle,
     settingsSheetSaveButton: {
       paddingVertical: 14,

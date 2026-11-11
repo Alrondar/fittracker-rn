@@ -79,6 +79,9 @@ interface WorkoutWeekRow {
           completed_at: string | null;
           /** ENG-13: флаг разминочного сета (исключается из аналитики) */
           is_warmup?: boolean;
+          /** SET-TECH: номер логического подхода и роль ступени (миграция 20261102082000) */
+          set_group?: number | null;
+          set_role?: string | null;
         }[];
       }[]
     | null;
@@ -152,7 +155,7 @@ async function calculateChronicVolume(
     .select(
       `
       workout_exercises(
-        workout_logs(weight_kg, reps, reps_left, reps_right, is_warmup)
+        workout_logs(weight_kg, reps, reps_left, reps_right, is_warmup, set_group, set_role)
       )
     `
     )
@@ -315,21 +318,32 @@ async function aggregateWeek(userId: string, range: WeekRange): Promise<WeeklySu
         }
       }
 
+      const countedApproaches = new Set<number>();
       for (const log of we.workout_logs ?? []) {
         // ENG-13: разминочные сеты исключаются из всех метрик недели
         if (log.is_warmup) continue;
-        totalSets += 1;
+        // SET-TECH (спека §11): «подход» считается один раз на логический
+        // подход, а не на строку — иначе ступени приёма раздувают «Подходы за
+        // неделю» и нагрузку по мышцам. Это ровно та жалоба, которую видят у
+        // Hevy/Strong, где ступени считаются отдельными подходами.
+        const approachKey = log.set_group ?? log.set_number;
+        const isFirstRowOfApproach = !countedApproaches.has(approachKey);
+        countedApproaches.add(approachKey);
+        if (isFirstRowOfApproach) totalSets += 1;
         const weight = toNumber(log.weight_kg);
         const reps = effectiveReps(log);
+        // Объём складывается по всем ступеням: лёгкий сброс тоже работа.
         totalVolume += weight * reps;
         if (wType) volumeByTypeAcc[wType] = (volumeByTypeAcc[wType] ?? 0) + weight * reps;
 
         // CI-4: Muscle volume aggregation (primary = 1.0, secondary = 0.5)
-        for (const m of primary) {
-          muscleVolume[m] = (muscleVolume[m] || 0) + 1.0;
-        }
-        for (const m of secondary) {
-          muscleVolume[m] = (muscleVolume[m] || 0) + 0.5;
+        if (isFirstRowOfApproach) {
+          for (const m of primary) {
+            muscleVolume[m] = (muscleVolume[m] || 0) + 1.0;
+          }
+          for (const m of secondary) {
+            muscleVolume[m] = (muscleVolume[m] || 0) + 0.5;
+          }
         }
         if (log.rpe != null) {
           rpeSum += log.rpe;

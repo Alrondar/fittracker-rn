@@ -30,6 +30,19 @@ export interface SessionWERow {
    * вставки), и вставка упражнения «под» конкретным не переживала перезаход.
    */
   order_index?: number | null;
+  /**
+   * SET-TECH К2: план ступеней упражнения (строка = ступень), вложенный select
+   * `workout_exercise_sets`. Пусто/undefined — приёма нет, слоты обычные.
+   */
+  workout_exercise_sets?:
+    | {
+        set_number: number;
+        step_index: number;
+        kind: string;
+        target_weight_kg?: number | string | null;
+        target_reps?: number | null;
+      }[]
+    | null;
   position?: number | null;
 }
 
@@ -54,6 +67,13 @@ export interface RecentLog {
   reps_right?: number | null;
   rpe: number | null;
   set_number: number | null;
+  /**
+   * SET-TECH: принадлежность строки логическому подходу и её роль. До миграции
+   * (и во всей истории) = null; тогда группа = set_number, а роль выводится из
+   * флага «разминочный» — поведение прежнее.
+   */
+  set_group?: number | null;
+  set_role?: string | null;
   /** Позиция 5: время подхода нужно, чтобы восстановить порядок занятий в серии. */
   created_at?: string | null;
   workout_exercises:

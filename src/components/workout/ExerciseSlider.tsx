@@ -31,7 +31,13 @@ import { AlternativeExerciseCard } from './AlternativeExerciseCard';
 import { ExerciseReplaceSearchControls, ExerciseReplaceSearchPanel } from './ExerciseReplaceSearch';
 import { useExerciseReplaceSearch } from '../../hooks/useExerciseReplaceSearch';
 import type { UserInjury } from '../../constants/injuries';
-import { ExerciseData, AlternativeExercise, SetData, SetFeedbackPatch } from '../../types/workout';
+import {
+  ExerciseData,
+  AlternativeExercise,
+  SetData,
+  SetFeedbackPatch,
+  SetStep,
+} from '../../types/workout';
 import { WeightUnit } from '../../hooks/useUnitPreferences';
 import { AlternativeSourceInput } from '../../engine/alternatives';
 import type { FetchAlternativesResult } from '../../hooks/workout/useWorkoutSession.loader';
@@ -121,6 +127,8 @@ interface ExerciseSliderProps {
   addSet: (exerciseIndex: number, count?: number) => void;
   /** WARMUP-3d (ENG-12): лесенка разминки — прокидывается в SetsGrid. */
   addWarmupRamp?: (exerciseIndex: number, steps: { weightKg: number; reps: number }[]) => void;
+  /** SET-TECH К1: собрать приём в слоте или снять его; правка ступени. */
+  setSlotSteps?: (exerciseIndex: number, setIndex: number, steps: SetStep[]) => void;
   showWarmupRamp?: boolean;
   /** WARMUP-3d: плашка лесенки скрыта (состояние живёт на экране, не в карточке). */
   rampHidden?: boolean;
@@ -158,6 +166,7 @@ export const ExerciseSlider = memo(function ExerciseSlider({
   workoutId,
   addSet,
   addWarmupRamp,
+  setSlotSteps,
   showWarmupRamp,
   rampHidden,
   onHideRamp,
@@ -493,6 +502,7 @@ export const ExerciseSlider = memo(function ExerciseSlider({
             workoutId={workoutId}
             addSet={addSet}
             addWarmupRamp={addWarmupRamp}
+            setSlotSteps={setSlotSteps}
             showWarmupRamp={showWarmupRamp}
             rampHidden={rampHidden}
             onHideRamp={onHideRamp}

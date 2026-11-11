@@ -77,6 +77,7 @@ export default function ProgramsScreen() {
     programs,
     loading,
     error,
+    refetchError,
     retry,
     refreshing,
     loadingMore,
@@ -464,7 +465,7 @@ export default function ProgramsScreen() {
             {renderHeader()}
             {/* Список из кэша живые, а повтор не дошёл — карточки не прячем, но
                 и не делаем вид, что это актуальные данные. */}
-            {!!error && sortedPrograms.length > 0 && (
+            {!!refetchError && sortedPrograms.length > 0 && (
               <StaleBanner
                 tone={online ? 'stale' : 'offline'}
                 label={online ? undefined : OFFLINE_DATA_LABEL}

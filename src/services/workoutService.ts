@@ -4,7 +4,7 @@ import { networkOrProgram } from '../lib/programSnapshot';
 import { toSessionFields } from '../utils/exerciseSearchLocal';
 import { workoutTypeFromPhaseType } from '../utils/workoutType';
 import { alternativeReasonLines } from '../utils/alternativeReasons';
-import { AlternativeExercise } from '../types/workout';
+import { AlternativeExercise, PlannedStepRow } from '../types/workout';
 import { getExerciseReferenceData } from './exerciseReferenceService';
 import { getExerciseContraindications } from './injuriesService';
 import { painService, PainEvent } from './painService';
@@ -340,7 +340,7 @@ export async function fetchWorkoutSession(
       const { data, error } = await supabase
         .from('workouts')
         .select(
-          `name, program_id, started_at, finished_at, skipped_at, duration_seconds, workout_exercises ( id, exercise_id, order_index, position, target_sets, rest_seconds, intensity, target_reps_range, target_rpe, progression_policy )`
+          `name, program_id, started_at, finished_at, skipped_at, duration_seconds, workout_exercises ( id, exercise_id, order_index, position, target_sets, rest_seconds, intensity, target_reps_range, target_rpe, progression_policy, workout_exercise_sets ( set_number, step_index, kind, target_weight_kg, target_reps ) )`
         )
         .eq('id', workoutId)
         .single();
@@ -409,7 +409,9 @@ export async function fetchWorkoutSession(
             const { data, error } = await supabase
               .from('workout_logs')
               .select(
-                'workout_exercise_id, set_number, weight_kg, reps, reps_left, reps_right, rpe, rir, difficulty, is_warmup, is_estimated_reps, completed_at'
+                // SET-TECH: set_group/set_role обязательны — без них ступени
+                // приёма после перезахода дня разъехались бы на отдельные слоты
+                'workout_exercise_id, set_number, set_group, set_role, weight_kg, reps, reps_left, reps_right, rpe, rir, difficulty, is_warmup, is_estimated_reps, completed_at'
               )
               .in('workout_exercise_id', workoutExerciseIds);
             if (error) throw error;
@@ -436,7 +438,7 @@ export async function fetchWorkoutSession(
               // Позиция 5: created_at + workout_id нужны, чтобы собрать серию занятий
               // (верхний рабочий вес по каждому прошлому занятию).
               .select(
-                'weight_kg, reps, reps_left, reps_right, rpe, set_number, created_at, workout_exercises(exercise_id, workout_id)'
+                'weight_kg, reps, reps_left, reps_right, rpe, set_number, set_group, set_role, created_at, workout_exercises(exercise_id, workout_id)'
               )
               .in('workout_exercises.exercise_id', exerciseIds)
               .neq('workout_exercises.workout_id', workoutId)
@@ -468,6 +470,11 @@ export async function fetchWorkoutSession(
                   reps_right: log.reps_right,
                   rpe: log.rpe,
                   set_number: log.set_number,
+                  // SET-TECH: офлайн-снимок пока не carry-ит роль и группу →
+                  // undefined, и подсказка «прошлого раза» ведёт себя как до трека
+                  // (цепочка не склеивается, берётся первая строка группы).
+                  set_group: (log as { set_group?: number | null }).set_group ?? null,
+                  set_role: (log as { set_role?: string | null }).set_role ?? null,
                   created_at: log.created_at,
                   workout_exercises: {
                     exercise_id: we.exercise_id ?? '',
@@ -762,6 +769,34 @@ export async function finishWorkoutAndAdvance(
 }
 
 /**
+ * SET-TECH К2: план ступеней упражнения дня (шестерёнка = включение приёма).
+ * Перезапись полная: строк у упражнения либо столько, сколько ступеней, либо
+ * ни одной (приём выключен). Иначе удалённая ступень осталась бы в снимке и
+ * вернулась при следующем открытии дня.
+ *
+ * ЗАВИСИТ ОТ МИГРАЦИИ 20261102100000: таблица `workout_exercise_sets` создана
+ * ею же, а права/RLS для неё в файле миграции ещё не вписаны (нужен прод-срез
+ * политик родителей). До выкладки этот вызов работать не будет.
+ */
+export async function replaceWorkoutExerciseSteps(
+  workoutExerciseId: string,
+  rows: PlannedStepRow[]
+): Promise<void> {
+  const { error: deleteError } = await supabase
+    .from('workout_exercise_sets')
+    .delete()
+    .eq('workout_exercise_id', workoutExerciseId);
+  if (deleteError) throw deleteError;
+
+  if (rows.length === 0) return;
+
+  const { error: insertError } = await supabase
+    .from('workout_exercise_sets')
+    .insert(rows.map((row) => ({ workout_exercise_id: workoutExerciseId, ...row })));
+  if (insertError) throw insertError;
+}
+
+/**
  * Upsert workout logs через RPC.
  */
 export async function upsertWorkoutLogs(
@@ -780,6 +815,10 @@ export async function upsertWorkoutLogs(
     is_warmup?: boolean;
     /** ENG-13: оценка повторов для незавершённого сета */
     is_estimated_reps?: boolean;
+    /** SET-TECH: роль ступени (working/warmup/top/drop/ramp) */
+    set_role?: string;
+    /** SET-TECH: номер логического подхода; общий у всех ступеней приёма */
+    set_group?: number;
   }[],
   /**
    * F5 (17.10): сколько сетов упражнения экран показывает сейчас. RPC заменяет

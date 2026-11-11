@@ -551,7 +551,7 @@ Detail / Editor mental models (PROG-1…PROG-7).
 
 После подтверждения core retention **и прохождения этапов H/I**:
 
-- supersets/drop sets;
+- supersets/drop sets; — взято в работу 02.11.2026 по решению владельца, вне гейта «после H/I»: приёмы внутри подхода и связки упражнений, трек `SET-TECH` (`STATUS.md §15.25`, спека `spark-output/specs/SET-TECH-set-techniques.md`), реализация в ветке `feature/dev`;
 - cardio;
 - notifications; — взято в работу 29.10.2026 по решению владельца, вне гейта «после H/I»: локальные напоминания на устройстве, `STATUS.md §15.22`
 - HealthKit/Google Fit;

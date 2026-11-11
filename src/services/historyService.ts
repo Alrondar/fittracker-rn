@@ -223,6 +223,9 @@ export async function getHistory(userId: string): Promise<HistoryData> {
 interface WorkoutDetailLogRow {
   id: string;
   set_number: number;
+  /** SET-TECH: роль ступени и номер логического подхода (миграция 20261102082000) */
+  set_group?: number | null;
+  set_role?: string | null;
   weight_kg: number | null;
   reps: number | null;
   reps_left?: number | null;
@@ -262,6 +265,9 @@ interface WorkoutDetailRow {
 export interface WorkoutDetailLog {
   id: string;
   set_number: number;
+  /** SET-TECH: роль ступени и номер логического подхода */
+  set_group?: number | null;
+  set_role?: string | null;
   weight_kg: number | null;
   reps: number | null;
   reps_left?: number | null;
@@ -310,7 +316,7 @@ export async function getWorkoutDetail(
     .from('workouts')
     .select(
       `id, name, created_at, started_at, finished_at, duration_seconds, program_id, week_number, day_index,
-       workout_exercises ( id, exercise_id, target_sets, target_reps_range, rest_seconds, exercises ( name, primary_muscles, secondary_muscles ), workout_logs ( id, set_number, weight_kg, reps, reps_left, reps_right, rpe, rir, difficulty, is_warmup ) )`
+       workout_exercises ( id, exercise_id, target_sets, target_reps_range, rest_seconds, exercises ( name, primary_muscles, secondary_muscles ), workout_logs ( id, set_number, set_group, set_role, weight_kg, reps, reps_left, reps_right, rpe, rir, difficulty, is_warmup ) )`
     )
     .eq('id', workoutId)
     .maybeSingle();
@@ -342,6 +348,8 @@ export async function getWorkoutDetail(
       .map((log) => ({
         id: log.id,
         set_number: log.set_number,
+        set_group: log.set_group ?? null,
+        set_role: log.set_role ?? null,
         weight_kg: log.weight_kg,
         reps: log.reps,
         reps_left: log.reps_left ?? null,

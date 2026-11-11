@@ -818,8 +818,60 @@ export type Database = {
           },
         ]
       }
+      program_exercise_sets: {
+        Row: {
+          created_at: string | null
+          id: string
+          kind: string
+          position: number | null
+          program_exercise_id: string
+          rest_seconds: number | null
+          set_number: number
+          step_index: number
+          target_reps: number | null
+          target_weight_kg: number | null
+          target_rpe: number | null
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string
+          kind?: string
+          position?: number | null
+          program_exercise_id: string
+          rest_seconds?: number | null
+          set_number: number
+          step_index?: number
+          target_reps?: number | null
+          target_weight_kg?: number | null
+          target_rpe?: number | null
+        }
+        Update: {
+          created_at?: string | null
+          id?: string
+          kind?: string
+          position?: number | null
+          program_exercise_id?: string
+          rest_seconds?: number | null
+          set_number?: number
+          step_index?: number
+          target_reps?: number | null
+          target_weight_kg?: number | null
+          target_rpe?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "program_exercise_sets_program_exercise_id_fkey"
+            columns: ["program_exercise_id"]
+            isOneToOne: false
+            referencedRelation: "program_exercises"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       program_exercises: {
         Row: {
+          block_id: string | null
+          block_label: string | null
           created_at: string | null
           exercise_id: string | null
           exercise_name: string
@@ -834,6 +886,8 @@ export type Database = {
           target_rpe: number | null
         }
         Insert: {
+          block_id?: string | null
+          block_label?: string | null
           created_at?: string | null
           exercise_id?: string | null
           exercise_name: string
@@ -848,6 +902,8 @@ export type Database = {
           target_rpe?: number | null
         }
         Update: {
+          block_id?: string | null
+          block_label?: string | null
           created_at?: string | null
           exercise_id?: string | null
           exercise_name?: string
@@ -1128,8 +1184,60 @@ export type Database = {
         }
         Relationships: []
       }
+      workout_exercise_sets: {
+        Row: {
+          created_at: string | null
+          id: string
+          kind: string
+          position: number | null
+          rest_seconds: number | null
+          set_number: number
+          step_index: number
+          target_reps: number | null
+          target_weight_kg: number | null
+          target_rpe: number | null
+          workout_exercise_id: string
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string
+          kind?: string
+          position?: number | null
+          rest_seconds?: number | null
+          set_number: number
+          step_index?: number
+          target_reps?: number | null
+          target_weight_kg?: number | null
+          target_rpe?: number | null
+          workout_exercise_id: string
+        }
+        Update: {
+          created_at?: string | null
+          id?: string
+          kind?: string
+          position?: number | null
+          rest_seconds?: number | null
+          set_number?: number
+          step_index?: number
+          target_reps?: number | null
+          target_weight_kg?: number | null
+          target_rpe?: number | null
+          workout_exercise_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workout_exercise_sets_workout_exercise_id_fkey"
+            columns: ["workout_exercise_id"]
+            isOneToOne: false
+            referencedRelation: "workout_exercises"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       workout_exercises: {
         Row: {
+          block_id: string | null
+          block_label: string | null
           exercise_id: string
           id: string
           intensity: string | null
@@ -1146,6 +1254,8 @@ export type Database = {
           workout_id: string
         }
         Insert: {
+          block_id?: string | null
+          block_label?: string | null
           exercise_id: string
           id?: string
           intensity?: string | null
@@ -1162,6 +1272,8 @@ export type Database = {
           workout_id: string
         }
         Update: {
+          block_id?: string | null
+          block_label?: string | null
           exercise_id?: string
           id?: string
           intensity?: string | null
@@ -1207,7 +1319,9 @@ export type Database = {
           reps_right: number | null
           rir: number | null
           rpe: number | null
+          set_group: number | null
           set_number: number
+          set_role: string
           weight_kg: number | null
           workout_exercise_id: string
           workout_id: string | null
@@ -1224,7 +1338,9 @@ export type Database = {
           reps_right?: number | null
           rir?: number | null
           rpe?: number | null
+          set_group?: number | null
           set_number: number
+          set_role?: string
           weight_kg?: number | null
           workout_exercise_id: string
           workout_id?: string | null
@@ -1241,7 +1357,9 @@ export type Database = {
           reps_right?: number | null
           rir?: number | null
           rpe?: number | null
+          set_group?: number | null
           set_number?: number
+          set_role?: string
           weight_kg?: number | null
           workout_exercise_id?: string
           workout_id?: string | null
