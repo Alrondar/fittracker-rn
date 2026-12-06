@@ -38,12 +38,14 @@ import {
 } from '../../src/components/workout/ExerciseSettingsModal';
 import { PainSheet } from '../../src/components/workout/PainSheet';
 import { FinishWorkoutSheet } from '../../src/components/workout/FinishWorkoutSheet';
-import { WorkoutScreenHeader } from '../../src/components/workout/WorkoutScreenHeader';
+import {
+  WorkoutScreenHeader,
+  type SaveStatusSpec,
+} from '../../src/components/workout/WorkoutScreenHeader';
 import { WorkoutInjuryBanner } from '../../src/components/workout/WorkoutInjuryBanner';
 import { ShimmerWrap, useMinPending } from '../../src/components/Skeleton';
 import { WorkoutSkeleton } from '../../src/components/ui/skeletons';
 import { StateBlock } from '../../src/components/ui/StateBlock';
-import { StaleBanner } from '../../src/components/ui/StaleBanner';
 import { pluralWord } from '../../src/utils/plural';
 import { HeroIn } from '../../src/components/ui/HeroMorph';
 import { createCardStyles } from '../../src/styles/components/card';
@@ -54,13 +56,6 @@ import { profileService } from '../../src/services/profileService';
 import { useCycle } from '../../src/hooks/useCycle';
 import type { ProgressionContext } from '../../src/engine/progression';
 import { rampProtocolForIntensity } from '../../src/engine/warmupRamp';
-
-/**
- * Высота слота под плашку состояния записи: паддинги `StaleBanner` (md сверху и
- * снизу), одна строка `bodySmall` (18) и рамка с двух сторон. Плюс нижний отступ,
- * который плашка раньше несла сама.
- */
-const STALE_BANNER_SLOT = SPACING.md * 2 + 18 + 2 + SPACING.sm;
 
 export default function WorkoutSessionScreen() {
   useFreezeDetector(); // логирует блокировки JS > 100 мс
@@ -131,6 +126,26 @@ export default function WorkoutSessionScreen() {
     enabled: !!id,
     ...Q.SLOW, // PERF-10: было 10 мин; ['workouts'] инвалидируется на финиш (BUG-1)
   });
+
+  // CONN-1 → 06.12: состояние записи живёт в плашке поверх строки подписи шапки.
+  // Отдельный слот под неё убран — он всегда выедал 52 dp над вкладками, а вместе
+  // с отступом вкладок 64 dp пустоты, когда показывать нечего. Офлайн без
+  // незаписанного сюда не попадает: раньше давал «не записано 0 подходов».
+  const saveStatus = useMemo<SaveStatusSpec | null>(() => {
+    const setsWord = pluralWord(unsavedSets, ['подход', 'подхода', 'подходов']);
+    if (unsavedSets > 0) {
+      return !online
+        ? { tone: 'offline', text: `Нет сети · не записано ${setsWord}` }
+        : {
+            tone: 'unsaved',
+            text: `Не записано ${setsWord}`,
+            actionLabel: 'Записать',
+            onAction: retryUnsaved,
+          };
+    }
+    if (saveState === 'saved') return { tone: 'saved', text: 'Записано' };
+    return null;
+  }, [unsavedSets, saveState, online, retryUnsaved]);
 
   const { activeInjuries, exerciseWarnings } = useInjuryWarnings(userId, exercises);
 
@@ -646,35 +661,10 @@ export default function WorkoutSessionScreen() {
               saving={saving}
               onRequestFinish={openFinishSheet}
               onRequestReset={resetSession}
+              saveStatus={saveStatus}
             />
           </WorkoutTimerProvider>
         </HeroIn>
-
-        {/* CONN-1 (27.10): пока есть неподтверждённое (или только что доехало) —
-            плашка под шапкой. Офлайн она без кнопки: тапать «Записать» без сети
-            бессмысленно, досылка случится сама при возврате связи.
-            Слот фиксированный (10.11): раньше плашка монтировалась в потоке, и
-            каждый ввод веса сдвигал вкладки и весь список на свою высоту —
-            «Записано» прыгало вместе с данными. Место под неё занято всегда,
-            меняется только содержимое. `minHeight`, чтобы длинный офлайн-текст в
-            две строки не налезал на вкладки. */}
-        <View style={{ minHeight: STALE_BANNER_SLOT }} pointerEvents="box-none">
-          {unsavedSets > 0 || saveState === 'saved' ? (
-            <StaleBanner
-              tone={!online ? 'offline' : saveState === 'saved' ? 'saved' : 'unsaved'}
-              label={
-                !online
-                  ? `Нет сети · не записано ${pluralWord(unsavedSets, ['подход', 'подхода', 'подходов'])}`
-                  : saveState === 'saved'
-                    ? 'Записано'
-                    : `Не записано ${pluralWord(unsavedSets, ['подход', 'подхода', 'подходов'])}`
-              }
-              actionLabel="Записать"
-              actionable={online}
-              onRetry={retryUnsaved}
-            />
-          ) : null}
-        </View>
 
         {hasWarmup && (
           <WorkoutTabs

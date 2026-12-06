@@ -148,6 +148,12 @@ interface SetRowProps {
   rowSets: SetData[];
   startIndex: number;
   rowIndex: number;
+  /**
+   * Последний ряд ряда подходов. Хвостовой отступ `setRow` разделяет ряды
+   * между собой; у последнего он складывался с нижней отбивкой блока и
+   * отступом кнопок — 36 dp пустоты перед «Таймер»/«Info» (06.12).
+   */
+  isLast: boolean;
   /** ENG-13: подписи подходов для всего упражнения (рабочие — 1..K, разминочные — «Р»). */
   labels: string[];
   exerciseIndex: number;
@@ -179,6 +185,7 @@ const SetRow = memo(
     rowSets,
     startIndex,
     rowIndex,
+    isLast,
     labels,
     exerciseIndex,
     updateSet,
@@ -194,7 +201,7 @@ const SetRow = memo(
     isUnilateral,
   }: SetRowProps) {
     return (
-      <View key={rowIndex} style={cardStyles.setRow}>
+      <View key={rowIndex} style={[cardStyles.setRow, isLast && { marginBottom: 0 }]}>
         <View style={cardStyles.setNumbersRow}>
           {rowSets.map((set, si) => {
             const label = labels[startIndex + si];
@@ -680,10 +687,18 @@ export const SetsGrid = memo(function SetsGrid({
     // карточка уезжает ровно в момент тапа, (2) вместе с overflow hidden режет
     // нижние подходы. Редактор выше таблички (ступени, боль) — разворот вниз,
     // он ничего не прячет.
+    // В покое (морф доехал до нуля) явной высоты нет вовсе (06.12): tableHSV —
+    // замер, и он отстаёт, когда таблица меняется, пока редактор смонтирован
+    // (ряд чипов «RPE» появляется сразу после записи усилия, строки — сразу
+    // после смены числа подходов). Держать замеренную высоту поверх свежего
+    // содержимого значило либо отрезанный нижний ряд, либо пустую полосу до
+    // кнопок. В полёте высота нужна — без неё анимировать нечего.
     const tableBox = tableHSV.value + SPACING.md * 2;
-    return {
-      height: interpolate(morph.value, [0, 1], [tableBox, Math.max(editorHSV.value, tableBox)]),
-    };
+    const height =
+      morph.value === 0
+        ? undefined
+        : interpolate(morph.value, [0, 1], [tableBox, Math.max(editorHSV.value, tableBox)]);
+    return { height };
   });
 
   const tableFadeStyle = useAnimatedStyle(() => ({
@@ -1694,6 +1709,7 @@ export const SetsGrid = memo(function SetsGrid({
                 rowSets={rowSets}
                 startIndex={startIndex}
                 rowIndex={rowIndex}
+                isLast={rowIndex === setRowsConfig.length - 1}
                 labels={setLabels}
                 exerciseIndex={exerciseIndex}
                 updateSet={commitSetField}
